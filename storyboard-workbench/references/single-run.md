@@ -49,7 +49,7 @@
 
 使用 `generation_bridge.mjs` 的文件或 stdin JSON 接口初始化本轮清单。`stream-init` 请求包含 `directory`、`authorizedCount` 和 `tasks`，每项为 `{id, recipe, dependsOn}`，`recipe` 是尚可不存在的绝对路径。清单固定本轮授权数量与依赖，拒绝循环和重复 ID。分镜另填 `adoption:{path,pointer}` 定位本镜实际看图后的采用记录。提供真实用户提交时间 `startedAt`；缺失时程序记录首次观测时间。
 
-每个 recipe 沿用已有 `prepareRequests` 格式，固定一项、一张、`tool:"imagegen"` 和对应 `phase`。跨项依赖只放在清单 `dependsOn`。recipe 追加 `checks.hard` 与 `checks.semantic` 两个 `{path,pointer}`，分别定位实际检查记录 `{status:"passed", reviewer, promptSha256}`。`promptSha256` 使用 SHA256(JSON.stringify(完整正文))。硬校验记录来自实际检查，语义记录由当前 Agent 实际重读后填写，不能将这些字段本身称为检查证据。recipe 和采用记录通过临时文件写完后原子发布。
+每个 recipe 沿用已有 `prepareRequests` 格式，固定一项、一张、`tool:"imagegen"` 和对应 `phase`。人物 `view`、可覆盖的 `spec.aspectRatio` 与自动默认规格按[批次提交合同](media-image-batch.md#默认画幅与提交规格)执行，正文哈希绑定原创作正文，程序附加的输出规格保留在冻结请求中。跨项依赖只放在清单 `dependsOn`。recipe 追加 `checks.hard` 与 `checks.semantic` 两个 `{path,pointer}`，分别定位实际检查记录 `{status:"passed", reviewer, promptSha256}`。`promptSha256` 使用 SHA256(JSON.stringify(完整正文))。硬校验记录来自实际检查，语义记录由当前 Agent 实际重读后填写，不能将这些字段本身称为检查证据。recipe 和采用记录通过临时文件写完后原子发布。
 
 共用规划先冻结。每项 `planSource` 绑定本项使用的不可变规划版本，正文 `source` 指向权威 JSON 的本项文本。`jobs[0].contextSources` 可追加本项相关人物、场景、连续性和相邻切点的 `{path,pointer}`，绑定当前权威 JSON 对应局部。引用和采用记录沿用既有哈希检查。修改无关场景不会使已冻结的首镜失效；修改本镜正文或相关上下文会使本项过期，阻塞下游，保留原结果并按既有局部修订入口处理。不得修改已经采用的规划副本来绕过检查。
 

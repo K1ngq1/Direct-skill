@@ -21,6 +21,34 @@ function selected(source) {
   return value;
 }
 
+function imageSpec(recipe, entry, plan, prompt, sourceView) {
+  if (entry.spec !== undefined && (!entry.spec || typeof entry.spec !== 'object' || Array.isArray(entry.spec))) fail('图片 spec 须为对象');
+  const sourceKind = entry.source.pointer.split('/')[1];
+  const pointerKinds = { locations: 'location', characters: 'character', shots: 'shot' };
+  const phaseKinds = { characters: 'character', scenes: 'location', storyboards: 'shot' };
+  const kind = entry.targetType ?? pointerKinds[sourceKind] ?? phaseKinds[recipe.phase];
+  if (!['character', 'location', 'shot'].includes(kind)) fail('图片须声明 characters/scenes/storyboards 阶段或有效 targetType');
+  const view = entry.view ?? sourceView ?? (kind === 'character' ? 'front' : undefined);
+  if (kind === 'character' && !['front', 'side', 'back', 'head'].includes(view)) fail('人物视角须为 front/side/back/head');
+  // shortcut: 旧稿只识别带中文画幅标识的比例，其他明确覆盖使用 spec.aspectRatio。
+  const ratioPattern = /([1-9]\d*)\s*[:：]\s*([1-9]\d*)\s*(?:画幅|横幅|竖幅|比例)|(?:画幅|比例|宽高比)\s*[为是：:]?\s*([1-9]\d*)\s*[:：]\s*([1-9]\d*)/gu;
+  const ratioMatches = [...prompt.matchAll(ratioPattern)];
+  const ratios = [...new Set(ratioMatches.map(match => `${match[1] ?? match[3]}:${match[2] ?? match[4]}`))];
+  const projectRatio = kind === 'shot' ? plan?.spec?.aspectRatio : undefined;
+  const characterRatios = { front: '9:16', side: '9:16', back: '9:16', head: '1:1' };
+  const defaultRatio = kind === 'character' ? characterRatios[view] : '16:9';
+  const [requestedRatio, source] = [
+    [entry.spec?.aspectRatio, 'explicit'],
+    [ratios[0], 'prompt'],
+    [projectRatio, 'project'],
+    [defaultRatio, 'default']
+  ].find(([ratio]) => ratio !== undefined);
+  const aspectRatio = typeof requestedRatio === 'string' ? requestedRatio.replace(/\s/gu, '').replace('：', ':') : '';
+  if (!/^[1-9]\d*:[1-9]\d*$/u.test(aspectRatio)) fail('图片画幅须为正整数宽高比，例如 9:16');
+  if (ratios.length > 1 || ratios.some(ratio => ratio !== aspectRatio)) fail('图片规格与正文画幅冲突；请在权威正文及 spec.aspectRatio 中统一');
+  return { aspectRatio, ...(view ? { view } : {}), source };
+}
+
 // Preparation only reads creative sources; it never claims or submits media tasks.
 export function prepareRequests(recipe) {
   const started = performance.now();
@@ -35,6 +63,12 @@ export function prepareRequests(recipe) {
     if (typeof prompt !== 'string' || !prompt.trim()) fail('正文来源不是完整文本');
     if (entry.request?.prompt !== undefined && entry.request.prompt !== prompt) fail('提交正文与创作来源不一致');
     const sources = [{ ...entry.source, sha256: sourceHash(entry.source) }];
+    const parentSource = { ...entry.source, pointer: entry.source.pointer.slice(0, entry.source.pointer.lastIndexOf('/')) };
+    const sourceView = selected(parentSource)?.view;
+    sources.push({ ...parentSource, sha256: sourceHash(parentSource) });
+    const spec = imageSpec(recipe, entry, plan, prompt, sourceView);
+    const submissionPrompt = recipe.tool === 'imagegen' ? `${prompt}\n\n图片输出规格：画幅 ${spec.aspectRatio}。` : prompt;
+    if (recipe.tool === 'imagegen' && ['aspectRatio', 'aspect_ratio', 'size', 'ratio'].some(key => Object.hasOwn(entry.request ?? {}, key))) fail('imagegen 不支持独立画幅字段；请使用 spec.aspectRatio，由准备入口附加输出规格');
     for (const source of entry.contextSources ?? []) sources.push({ ...source, sha256: sourceHash(source) });
     if (recipe.planSource) sources.push({ ...recipe.planSource, sha256: sourceHash(recipe.planSource) });
     const blocked = [];
@@ -64,7 +98,7 @@ export function prepareRequests(recipe) {
     }
     if (recipe.phase === 'storyboards' && (!references.length || !entry.requiredAssetIds?.length)) blocked.push('asset-bindings-missing');
     for (const assetId of entry.requiredAssetIds ?? []) if (!references.some(ref => ref.assetId === assetId)) blocked.push('asset-binding-missing:' + assetId);
-    return { job: { id: entry.id, count: 1, ...(entry.attempt ? { attempt: entry.attempt } : {}), ...(entry.projectId ? { projectId: entry.projectId } : {}), ...(entry.sourcePlanHash ? { sourcePlanHash: entry.sourcePlanHash } : {}), ...(entry.dependsOn ? { dependsOn: entry.dependsOn } : {}), request: { ...entry.request, prompt, ...(references.length ? { referenced_image_paths: references.map(ref => ref.path) } : {}) } }, sources, blocked };
+    return { job: { id: entry.id, count: 1, spec, ...(entry.attempt ? { attempt: entry.attempt } : {}), ...(entry.projectId ? { projectId: entry.projectId } : {}), ...(entry.sourcePlanHash ? { sourcePlanHash: entry.sourcePlanHash } : {}), ...(entry.dependsOn ? { dependsOn: entry.dependsOn } : {}), request: { ...entry.request, prompt: submissionPrompt, ...(references.length ? { referenced_image_paths: references.map(ref => ref.path) } : {}) } }, sources, blocked };
   });
   return { schemaVersion: 1, batchId: recipe.batchId, version: recipe.version, phase: recipe.phase, tool: recipe.tool ?? null,
     concurrency: recipe.concurrency ?? (recipe.tool === 'imagegen' ? 1 : 4), run: recipe.run, preparationMs: performance.now() - started, entries };

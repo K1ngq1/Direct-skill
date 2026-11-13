@@ -32,7 +32,7 @@ node storyboard-workbench/scripts/generation_bridge.mjs "<request-file.json>"
 {
   "batchId":"assets-01", "version":"v1", "phase":"characters", "tool":"imagegen",
   "jobs":[{
-    "id":"son-front", "count":1,
+    "id":"son-front", "count":1, "view":"front",
     "source":{"path":"<creative-json>","pointer":"/characters/0/base/text"},
     "request":{"transparent_background":false},
     "requiredAssetIds":[], "references":[]
@@ -40,7 +40,17 @@ node storyboard-workbench/scripts/generation_bridge.mjs "<request-file.json>"
 }
 ```
 
-`source` 必须指向权威创作正文，request 只提供已确定的真实工具参数；如带 prompt，必须与来源逐字一致。画幅等工具不支持的字段不得自造。每个视图、候选、独立分镜各一项，复用帧不建任务。tool 未确定、request 缺失或参考未确认时仍可保存准备文件，但带 blocked 原因，不能 init；参数后续确定时另存准备版本。imagegen 默认 concurrency:1，其他工具默认4，显式 concurrency 优先；收尾仍为1，最多4项待收尾。准备文件不是媒体授权。
+`source` 必须指向权威创作正文，request 只提供已确定的真实工具参数；如带 prompt，必须与来源逐字一致。每个视图、候选、独立分镜各一项，复用帧不建任务。tool 未确定、request 缺失或参考未确认时仍可保存准备文件，但带 blocked 原因，不能 init；参数后续确定时另存准备版本。imagegen 默认 concurrency:1，其他工具默认4，显式 concurrency 优先；收尾仍为1，最多4项待收尾。准备文件不是媒体授权。
+
+### 默认画幅与提交规格
+
+用户未填写画幅时直接采用共用默认值，无须询问。人物正面、侧面、背面全身图为9:16，正面大头照为1:1；场景为16:9；分镜跟随 `planSource` 的 `spec.aspectRatio`，项目未填时为16:9。新人物资产由 Agent 按人物规则准备四条独立正文与任务。准备入口只补当前任务的规格，授权数量保持逐条对应。
+
+- 人物任务填 `view:"front"|"side"|"back"|"head"`。来源正文的父对象已有 `view` 时直接复用并冻结其来源；两处均未填时作为正面全身图处理。混合资产批次通过 `targetType:"character"|"location"|"shot"` 指明用途；来源 pointer 的首段 `characters/locations/shots` 也可定位用途，其余使用批次 phase。
+- 用户另定画幅时，由 Agent 在任务的 `spec:{aspectRatio:"4:5"}` 显式记录。解析顺序为任务显式规格、正文已有的唯一画幅说明、分镜项目画幅、用途默认值；正文与显式规格相冲突时报告具体问题，统一后重新准备。输出 `job.spec` 记录实际目标画幅、人物视角及来源 `explicit/prompt/project/default`。
+- imagegen 的提交 `request.prompt` 保留来源正文完整前缀，再附加“图片输出规格：画幅 …。”。该段由准备程序生成，独立于创作正文与文本评分；实际提交与原文来源均保留。画幅放在任务 `spec` 中，禁止向 imagegen 请求添加工具没有的 `aspectRatio/aspect_ratio/size/ratio` 字段。
+- 其他工具由宿主把 `job.spec` 映射到该次实时模型合同支持的画幅字段，记录映射后的真实请求；模型名称、分辨率、时长沿用实时合同及用户要求。目标画幅仍须与实际输出宽高分别核对，生成请求通过不代表图像验收通过。
+- 已准备和已执行的旧批次按其冻结请求恢复。规格变化另存新准备版本，已成功或未知任务沿原身份处理。
 
 分镜必须声明 requiredAssetIds，并在 references 中覆盖所需人物和场景。每个参考为 `{assetId,path,confirmation:{path,pointer}}`，confirmation 指向 `{assetId,status:"confirmed",by:"user",path,sha256}` 的真实采用记录。若原合同字段不同，只将已有用户证据映射到附属记录，不迁移旧文件、不代替用户确认。准备入口读取并冻结正文及确认来源哈希、参考文件哈希；绑定变动后另存新准备版本，不覆盖旧批次。
 
